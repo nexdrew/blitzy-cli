@@ -56,6 +56,13 @@ Security finding options (cves <id>):
   --limit <n>            Findings per page (default 25, maximum 100)
   --page <n>             Page number (default 1)
 
+Summary options (cves --summary):
+  --summary              Count the open findings of all repos by severity and fix type
+  --branch <name>        Branch to count in each repo (default main)
+  --brands <file>        JSON file that maps org/repo to a brand name, or to null to leave it out
+  --markdown             Print the summary as Markdown
+  --html                 Print the summary as one HTML page (print it to PDF to share it)
+
 Download options (download):
   --aap            Agent Action Plan (review before code-gen)
   --guide          Project Guide (delivered with each pull request)
@@ -232,6 +239,73 @@ Each finding has a severity, an id, a reachability, and a status:
 
 The table shows a short title. Use `--json` for the full data of each finding, which
 includes the summary and the severity rationale.
+
+### Summary report
+
+`cves --summary` counts the open findings of all repos for a report. The web app calls a
+finding an advisory. A remediation is one fix, and it can close more than one advisory.
+
+```sh
+blitzy cves --summary                                  # tables in the terminal
+blitzy cves --summary --branch develop                 # count develop, not main
+blitzy cves --summary --brands brands.json --markdown > report.md
+blitzy cves --summary --brands brands.json --html > report.html
+blitzy cves --summary --json                           # all counts as JSON
+```
+
+The HTML page uses the colors of Blitzy's own security summary: stat tiles, tinted
+tables, severity badges, and small bar charts. It loads nothing from the network. To make a
+PDF, open the page in a browser and print it to PDF. Each section stays on one page, and the
+page footer gives the page number. In Chrome, turn off "Headers and footers" in the print
+dialog to remove the file path from the pages.
+
+The summary uses one branch in each repo (`main` if you do not give `--branch`). It has
+these sections:
+
+- Key points: the main numbers as sentences.
+- Advisories by severity: KEV, Critical, High, Medium, Low, and Info. KEV advisories are
+  also counted in their severity, so KEV is not added to Total.
+- Fix type: Code fix, Code fix + rotation, Upgrade, and Undetermined, in three tables.
+  An advisory counts under its own fix type, and a remediation under the fix type of the
+  remediation. An advisory that is not part of a fix counts as one remediation.
+- Known exploited vulnerabilities (KEV): each KEV advisory with its CVE, severity, fix
+  type, and title.
+- Top risks by brand: up to 3 internet-reachable Critical or High advisories of each brand,
+  in the order of the web app.
+- Advisories and remediations, for each brand.
+- Exposure (internet-reachable or internal) and source (Blitzy-discovered or publicly
+  known), with the number of internet-reachable Critical and High advisories.
+- Scan details: the branch id, the date and commit of the last scan, and the number of
+  new commits after the scan.
+
+Blitzy has not given a fix type to some advisories (Undetermined). The advisory tables
+estimate their fix type as Blitzy's own summary does: an advisory that names a package or
+is publicly known is an Upgrade, and every other advisory is a Code fix. A star (`*`) marks
+each number that includes an estimate, and the Estimated column and rows give how many.
+The remediation table does not estimate.
+
+The number of new commits comes from GitHub through the [gh](https://cli.github.com/) CLI.
+Without gh, or when gh is not logged in, that column shows `-` and a note names the repos.
+A note also names each brand with new commits, or with a scan older than 30 days.
+
+The KEV and Top risks sections contain advisory titles. Share the report only with people
+who can know about these vulnerabilities.
+
+The brand file gives a brand or product name to each repo. Repos with the same brand
+become one row. A repo that is not in the file keeps its `org/repo` name. Use `null` to
+leave a repo out:
+
+```json
+{
+  "example-org/web-app": "Example Web",
+  "example-org/web-api": "Example Web",
+  "example-org/sandbox": null
+}
+```
+
+The summary reads every open finding: about 1,000 findings each second. Progress shows on
+stderr in a terminal, so a redirect of stdout gets only the report. When a count differs
+from the count of the server, the command writes a warning to stderr.
 
 ### Download artifacts
 

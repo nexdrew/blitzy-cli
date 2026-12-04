@@ -37,6 +37,27 @@ async function mapLimit (items, limit, fn) {
   return results
 }
 
+// True for an error that can go away when the same request is sent again: a
+// network failure (not a Cloudflare block, which has a status), HTTP 429, or 5xx.
+function isTransient (err) {
+  const status = err && err.status
+  if (status == null) return !!(err && err.kind === 'network')
+  return status === 429 || status >= 500
+}
+
+// Runs `fn` and, after a transient error, runs it again once for each delay in
+// `delaysMs`. Any other error, or the last transient one, goes to the caller.
+async function withRetry (fn, delaysMs = [1000, 2000]) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (attempt >= delaysMs.length || !isTransient(err)) throw err
+      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]))
+    }
+  }
+}
+
 class BlitzyApi {
   constructor ({ client, store, baseUrl, env } = {}) {
     this.env = env || process.env
@@ -346,12 +367,55 @@ class BlitzyApi {
   // severity, reachability, source, status, is_kev, packages, confirmed_by, ... }],
   // total_count, page, page_size, commit_sha, last_scanned_at }.
   // `severity` and `reachability` are comma-delimited and not case-sensitive.
-  // The server limits page_size to 100, rejects an unknown sort field with 400,
+  // `disposition` is open, dismissed, or resolved; with none, the server gives
+  // the open findings (seen 2026-12-04). The server limits page_size to 100, rejects an unknown sort field with 400,
   // and answers 404 for an unknown branch.
-  listCveFindings (branchPatternId, { severity, reachability, isKev, search, sort = 'severity desc', page = 1, pageSize = 25 } = {}) {
+  listCveFindings (branchPatternId, { disposition, severity, reachability, isKev, search, sort = 'severity desc', page = 1, pageSize = 25 } = {}) {
     return this.authed('GET', '/cve-findings', {
-      query: { branch_pattern_id: branchPatternId, search, severity, reachability, is_kev: isKev, sort, page, page_size: pageSize }
+      query: { branch_pattern_id: branchPatternId, disposition, search, severity, reachability, is_kev: isKev, sort, page, page_size: pageSize }
     })
+  }
+
+  // Every finding of one branch -> { findings, total_count }. Each finding also
+  // has `fix_type` and `remediation` ({ id, title } or null). The server gives a
+  // maximum of 100 findings a page. Page 1 gives total_count; the other pages
+  // run with at most `concurrency` requests at the same time. Each page is tried
+  // again after a transient error. `onPage(done, pages)` reports progress.
+  async listAllCveFindings (branchPatternId, { disposition = 'open', concurrency = 5, onPage, retryDelaysMs } = {}) {
+    const getPage = (page) => withRetry(() => this.authed('GET', '/cve-findings', {
+      query: { branch_pattern_id: branchPatternId, disposition, page, page_size: 100 }
+    }), retryDelaysMs)
+    const first = await getPage(1)
+    const total = (first && first.total_count) || 0
+    const pages = Math.max(1, Math.ceil(total / ((first && first.page_size) || 100)))
+    let done = 1
+    if (onPage) onPage(done, pages)
+    const others = Array.from({ length: pages - 1 }, (_, i) => i + 2)
+    const rest = await mapLimit(others, concurrency, async (page) => {
+      const result = await getPage(page)
+      done++
+      if (onPage) onPage(done, pages)
+      return result
+    })
+    const findings = [first, ...rest].flatMap((r) => (r && r.findings) || [])
+    return { findings, total_count: total }
+  }
+
+  // Remediations of one branch -> { remediations: [{ id, kind: remediation |
+  // finding, fix_type, severity, target, closes: { findings, cves, cwes, ghsas },
+  // preview: [finding], ... }], total_count, total_finding_count, page, page_size,
+  // scan }. total_count counts each single finding as one remediation, as the
+  // web app does. An unknown branch gives HTTP 404.
+  listCveRemediations (branchPatternId, { disposition = 'open', page = 1, pageSize = 25 } = {}) {
+    return this.authed('GET', '/cve/remediations', {
+      query: { branch_pattern_id: branchPatternId, disposition, page, page_size: pageSize }
+    })
+  }
+
+  // One remediation -> { id, kind, fix_type, title, summary, root_cause, prompt,
+  // severity, target, closes, repository, branch, disposition, history, ... }.
+  getCveRemediation (id, { disposition = 'open' } = {}) {
+    return this.authed('GET', `/cve/remediations/${id}`, { query: { disposition } })
   }
 
   // The platform requires an x-csrf-token header on every POST and PUT that
@@ -427,4 +491,4 @@ class BlitzyApi {
   }
 }
 
-module.exports = { BlitzyApi, BlitzyApiError, mapLimit, DEFAULT_BASE_URL }
+module.exports = { BlitzyApi, BlitzyApiError, mapLimit, withRetry, DEFAULT_BASE_URL }

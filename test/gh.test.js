@@ -51,6 +51,22 @@ test('createGh.available is false when gh is missing', async () => {
   expect(await gh.available()).toBe(false)
 })
 
+test('createGh.commitsAfter asks the compare API for the commits after a base', async () => {
+  const calls = []
+  const gh = createGh({ run: (args) => { calls.push(args); return Promise.resolve('3\n') } })
+  expect(await gh.commitsAfter('org/repo', 'abc123', 'main')).toBe(3)
+  expect(calls[0]).toEqual(['api', 'repos/org/repo/compare/abc123...main', '--jq', '.ahead_by'])
+  await gh.commitsAfter('org/repo', 'abc123', 'feature/x y')
+  expect(calls[1][1]).toBe('repos/org/repo/compare/abc123...feature%2Fx%20y')
+})
+
+test('createGh.commitsAfter rejects an answer that is not a count', async () => {
+  for (const out of ['', 'null', '-1', '1.5']) {
+    const gh = createGh({ run: () => Promise.resolve(out) })
+    await expect(gh.commitsAfter('org/repo', 'abc123', 'main')).rejects.toThrow('Unexpected answer from gh for org/repo')
+  }
+})
+
 test('createGh.prView shells out and parses JSON', async () => {
   const calls = []
   const run = (args) => {
