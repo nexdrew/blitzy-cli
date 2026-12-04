@@ -1,7 +1,7 @@
 'use strict'
 
 const { test, expect } = require('bun:test')
-const { output, relTime, relTimeIso, pct, table, toMs, sharedWith } = require('../src/format')
+const { output, relTime, relTimeIso, pct, table, mdTable, toMs, sharedWith } = require('../src/format')
 const { captureLog } = require('./helpers')
 
 test('output emits JSON when argv.json, else calls the human renderer', async () => {
@@ -57,6 +57,27 @@ test('table aligns columns and includes headers', () => {
   const col2 = lines[0].indexOf('CT')
   expect(lines[1][col2]).toBe('1')
   expect(lines[2][col2]).toBe('2')
+})
+
+test('table aligns a column to the right when the column asks for it', () => {
+  const out = table([
+    { header: 'NAME', get: (r) => r.name },
+    { header: 'COUNT', align: 'right', get: (r) => r.n }
+  ], [{ name: 'a', n: 7 }, { name: 'b', n: 1234 }])
+  expect(out.split('\n')).toEqual(['NAME  COUNT', 'a         7', 'b      1234'])
+})
+
+test('mdTable writes a Markdown table, aligns right columns, and escapes the cell text', () => {
+  const out = mdTable([
+    { header: 'Name', get: (r) => r.name },
+    { header: 'Count', align: 'right', get: (r) => r.n }
+  ], [{ name: 'a|b', n: 1 }, { name: 'two\nlines', n: null }])
+  expect(out.split('\n')).toEqual([
+    '| Name | Count |',
+    '| --- | ---: |',
+    '| a\\|b | 1 |',
+    '| two lines |  |'
+  ])
 })
 
 test('sharedWith names the organization and teams, and marks access that comes via a project', () => {
