@@ -3,6 +3,8 @@
 const { deps } = require('../app')
 const { output, relTimeIso, num, table } = require('../format')
 const { fail } = require('../errors')
+const summary = require('../cve-summary')
+const { renderSummaryHtml } = require('../cve-summary-html')
 
 // Longest finding title shown in the table; the API has titles of 100+ chars.
 const TITLE_WIDTH = 70
@@ -96,8 +98,55 @@ function renderFindings ({ result }) {
   console.log(`\n${num(findings.length)} shown, ${num(total)} total${page}.`)
 }
 
+const SUMMARY_ONLY = ['branch', 'brands', 'markdown', 'html']
+const FORMATS = ['markdown', 'html', 'json']
+const FINDINGS_ONLY = ['severity', 'reachability', 'kev', 'search']
+// Findings flags that sywac always sets: only a value other than the default
+// shows that the user gave the flag.
+const FINDINGS_DEFAULTS = { sort: 'severity desc', limit: 25, page: 1 }
+
+// The flag rules of --summary. Returns an error text, or null.
+function summaryArgError (argv) {
+  if (!argv.summary) {
+    const flag = SUMMARY_ONLY.find((f) => argv[f])
+    return flag ? `--${flag} needs --summary.` : null
+  }
+  if (argv.uuid) return 'Do not give a branch id with --summary.'
+  if (FORMATS.filter((f) => argv[f]).length > 1) return 'Use only one of --markdown, --html, and --json.'
+  const flag = FINDINGS_ONLY.find((f) => argv[f] !== undefined && argv[f] !== false) ||
+    Object.keys(FINDINGS_DEFAULTS).find((f) => argv[f] !== undefined && argv[f] !== FINDINGS_DEFAULTS[f])
+  return flag ? `--${flag} does not work with --summary.` : null
+}
+
+// One status line on stderr, written again in place. Only for a terminal, so
+// that a redirect of stdout or stderr gets no progress text.
+function stderrProgress (stream = process.stderr) {
+  if (!stream.isTTY) return () => {}
+  return (text) => stream.write(text == null ? '\r\x1b[K' : `\r\x1b[K${text}`)
+}
+
+async function doSummary (argv, d) {
+  const brands = argv.brands ? summary.loadBrands(argv.brands, d.readFile) : null
+  const progress = d.progress || (argv.json ? () => {} : stderrProgress())
+  const result = await summary.collectSummary(d.api, { branch: argv.branch || 'main', brands, brandFile: argv.brands || null, progress, gh: d.gh || null })
+  const warn = d.warn || ((text) => process.stderr.write(text + '\n'))
+  for (const text of result.warnings) warn(`Warning: ${text}`)
+  return result
+}
+
+async function handleSummary (argv, d) {
+  const problem = summaryArgError(argv)
+  if (problem) return fail(argv, new Error(problem), d.errio)
+  const result = await doSummary(argv, d)
+  const render = argv.html
+    ? () => renderSummaryHtml(result)
+    : argv.markdown ? () => summary.renderSummaryMarkdown(result) : () => summary.renderSummary(result)
+  output(argv, result, () => console.log(render().trimEnd()))
+}
+
 async function handle (argv, context, d) {
   try {
+    if (argv.summary || SUMMARY_ONLY.some((f) => argv[f])) return await handleSummary(argv, d)
     const result = await doCves(argv, d)
     output(argv, result.result, () => (result.mode === 'findings' ? renderFindings(result) : renderBranches(result)))
   } catch (err) {
@@ -120,10 +169,17 @@ module.exports = {
       .string('--sort <expr>', { desc: 'Sort expression', defaultValue: 'severity desc' })
       .number('--limit <n>', { desc: 'Findings per page (maximum 100)', defaultValue: 25 })
       .number('--page <n>', { desc: 'Page number', defaultValue: 1 })
+      .boolean('--summary', { group: 'Summary Options:', desc: 'Count the open findings of all repos by severity and fix type' })
+      .string('--branch <name>', { group: 'Summary Options:', desc: 'Branch to count in each repo (default main)' })
+      .string('--brands <file>', { group: 'Summary Options:', desc: 'JSON file that maps org/repo to a brand name, or to null to leave it out' })
+      .boolean('--markdown', { group: 'Summary Options:', desc: 'Print the summary as Markdown' })
+      .boolean('--html', { group: 'Summary Options:', desc: 'Print the summary as one HTML page (print it to PDF to share it)' })
   },
   run: (argv, context) => handle(argv, context, deps()),
   handle,
   doCves,
+  summaryArgError,
+  stderrProgress,
   renderBranches,
   renderFindings,
   branchRows,

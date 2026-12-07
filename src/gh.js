@@ -41,6 +41,15 @@ function createGh ({ run = runGh } = {}) {
     async prView (repo, number, fields) {
       const out = await run(['pr', 'view', String(number), '--repo', repo, '--json', fields.join(',')])
       return JSON.parse(out)
+    },
+    // The number of commits on `head` after `base`:
+    // gh api repos/<owner>/<name>/compare/<base>...<head> --jq .ahead_by
+    async commitsAfter (repo, base, head) {
+      const path = repo.split('/').map(encodeURIComponent).join('/')
+      const out = await run(['api', `repos/${path}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, '--jq', '.ahead_by'])
+      const text = String(out).trim()
+      if (!/^\d+$/.test(text)) throw new Error(`Unexpected answer from gh for ${repo}`)
+      return Number(text)
     }
   }
 }

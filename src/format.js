@@ -59,7 +59,8 @@ function num (n) {
   return typeof n === 'number' ? n.toLocaleString('en-US') : '-'
 }
 
-// Render an array of row objects as a padded, left-aligned text table.
+// Render an array of row objects as a padded text table. Columns are aligned
+// left, or right when the column has `align: 'right'`.
 function table (columns, rows) {
   const widths = columns.map((c) => c.header.length)
   const cells = rows.map((row) =>
@@ -70,12 +71,28 @@ function table (columns, rows) {
       return str
     })
   )
-  const pad = (str, w) => str + ' '.repeat(w - str.length)
-  const lines = []
-  lines.push(columns.map((c, i) => pad(c.header, widths[i])).join('  '))
-  for (const rowCells of cells) {
-    lines.push(rowCells.map((s, i) => pad(s, widths[i])).join('  '))
+  const pad = (str, i) => {
+    const space = ' '.repeat(widths[i] - str.length)
+    return columns[i].align === 'right' ? space + str : str + space
   }
+  const lines = []
+  lines.push(columns.map((c, i) => pad(c.header, i)).join('  '))
+  for (const rowCells of cells) {
+    lines.push(rowCells.map((s, i) => pad(s, i)).join('  '))
+  }
+  return lines.join('\n')
+}
+
+// Render rows as a Markdown table with the same column objects as table().
+// A `|` in a cell is escaped and a line break becomes a space.
+function mdTable (columns, rows) {
+  const cell = (val) => (val == null ? '' : String(val)).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  const line = (cells) => `| ${cells.join(' | ')} |`
+  const lines = [
+    line(columns.map((c) => cell(c.header))),
+    line(columns.map((c) => (c.align === 'right' ? '---:' : '---')))
+  ]
+  for (const row of rows) lines.push(line(columns.map((c) => cell(c.get(row)))))
   return lines.join('\n')
 }
 
@@ -103,4 +120,4 @@ function sharedWith (item, teamNames = new Map()) {
   return out.length ? out.join(', ') : 'Private'
 }
 
-module.exports = { output, relTime, relTimeIso, pct, num, table, toMs, sharedWith }
+module.exports = { output, relTime, relTimeIso, pct, num, table, mdTable, toMs, sharedWith }
