@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/nexdrew/blitzy-cli/compare/v1.5.0...v1.6.0) (2026-12-07)
+
+
+### Features
+
+* Add `cves --summary` report of open findings across repos ([#26](https://github.com/nexdrew/blitzy-cli/issues/26)) ([20cb72e](https://github.com/nexdrew/blitzy-cli/commit/20cb72ee6936d4edaad71bb87e24ecb76e8837e1))
+
 ## [1.5.0](https://github.com/nexdrew/blitzy-cli/compare/v1.4.1...v1.5.0) (2026-11-13)
 
 
